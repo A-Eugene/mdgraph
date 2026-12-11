@@ -18,6 +18,7 @@ ok grep -q '^standing: true' .mdgraph/fix-rule.md
 ok test -z "$($M find zzzqqq 2>/dev/null)"
 $M find zzzqqq 2>/dev/null; ok test $? = 1
 ok grep -q '^operator-scope' <<<"$($M map)"
+ok test "$($M find 'volatility target | futures scope' | cut -f1 | head -2 | tr '\n' ' ')" = "mnq-night-sizing operator-scope "
 ok test -z "$($M map | grep '^old-rule')"
 ok grep -q '^fix-rule' <<<"$($M map)"
 printf -- '---\ndescription: d\ndate: 2026-01-01\nStanding: True\n---\n' > .mdgraph/caps.md

@@ -242,7 +242,7 @@ second file holds a copy of the entries that could fall out of step with them.
 |---|---|
 | `mdgraph index [topic]` | every entry name and description, or those whose line matches `topic`: `grep -h "^description:" <graph>/*.md` |
 | `mdgraph map` | the standing entries, then each name prefix with 3 or more entries, its count and its newest date |
-| `mdgraph find <words>` | the entries that best match the words, best first, ranked by BM25 over the name, the description and the body. It prints at least 3 and at most 15, and stops after the third at the first entry scoring under 40% of the best. A corrected entry prints under its correction. |
+| `mdgraph find <words>` | the entries that best match the words, best first, ranked by BM25 over the name, the description and the body. It prints at least 3 and at most 15, and stops after the third at the first entry scoring under 40% of the best. A corrected entry prints under its correction. Separate alternatives with `\|`, as in `find 'vol target \| risk parity \| trend following'`, and the results take turns between each alternative's own ranking, so one alternative cannot crowd out the rest. |
 | `mdgraph grep <term>` | matching lines in entry bodies: `grep -rn "<term>" <graph>` |
 | `mdgraph refs <name>` | entries that link to `[[name]]`: `grep -rl "\[\[<name>\]\]" <graph>` |
 
