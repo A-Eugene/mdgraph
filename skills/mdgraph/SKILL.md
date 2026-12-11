@@ -31,7 +31,7 @@ name. Without `-g`, the CLI uses the graph of the current directory.
 first write. This happens in an agent that runs no hooks, such as Antigravity.
 Do the hooks' work yourself: run `mdgraph list` once per session, and before
 your first change in a repository run `mdgraph -g <repo> index`, or
-`mdgraph -g <repo> map` when `list` marks its index too long, then
+`mdgraph -g <repo> map` when `list` marks the graph large, then
 `mdgraph -g <repo> find <words>` for your task.
 
 **Entries record what happened. They do not argue.** Give enough mechanism and
@@ -242,7 +242,7 @@ second file holds a copy of the entries that could fall out of step with them.
 |---|---|
 | `mdgraph index [topic]` | every entry name and description, or those whose line matches `topic`: `grep -h "^description:" <graph>/*.md` |
 | `mdgraph map` | the standing entries, then each name prefix with 3 or more entries, its count and its newest date |
-| `mdgraph find <words>` | the 15 entries that best match the words, best first, ranked by BM25 over the name, the description and the body. A corrected entry prints under its correction. |
+| `mdgraph find <words>` | the entries that best match the words, best first, ranked by BM25 over the name, the description and the body. It prints at least 3 and at most 15, and stops after the third at the first entry scoring under 40% of the best. A corrected entry prints under its correction. |
 | `mdgraph grep <term>` | matching lines in entry bodies: `grep -rn "<term>" <graph>` |
 | `mdgraph refs <name>` | entries that link to `[[name]]`: `grep -rl "\[\[<name>\]\]" <graph>` |
 
@@ -265,9 +265,9 @@ At the start of every session, a hook prints one line per graph on the machine:
 its name, its entry count, and its path. It prints no contents, because a graph
 is memory for one repository and a session working elsewhere has no use for it.
 When you start work in a repository, read that graph's index yourself with
-`mdgraph index`. Claude Code cuts a command's output past 30,000 characters
-without warning. The startup line marks an index that long as too long to print
-whole, and `mdgraph index` then refuses to print it. Read `mdgraph map`
+`mdgraph index`. Past 8,000 characters (about 2,000 tokens), the map and a
+search cost fewer tokens than the whole index, so the startup line marks the
+graph large and `mdgraph index` refuses to print it. Read `mdgraph map`
 instead, which keeps the standing constraints in front of you, then `find` for
 your task. Until a session has read the whole index of a graph that fits, or
 its map, the first write it makes in that repository is refused, once, so that
@@ -290,8 +290,8 @@ volatility target -> sizing-the-night-by-predicted-volatility-saves-no-variance-
 
 Add a line each time a search missed an entry it should have found, in the
 words of the search that missed, never in the words of the entry. `mdgraph
-recall` runs every line through `find` and lists each entry that falls outside
-the top 15. It exits with status 1 when any does.
+recall` runs every line through `find` and lists each entry that `find` does
+not print. It exits with status 1 when any does.
 
 ## Checking and repairing
 

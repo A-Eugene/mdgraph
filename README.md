@@ -36,7 +36,7 @@ t=1.4 in-sample and 0.2 out. The burst itself is real. The direction is not.
 |---|---|
 | `mdgraph index [topic]` | Prints entry names and descriptions, filtered by a topic |
 | `mdgraph map` | Prints the standing entries and the name prefixes in use, with counts |
-| `mdgraph find <words>` | Prints the 15 entries that best match, ranked by BM25 over name, description and body |
+| `mdgraph find <words>` | Prints up to 15 entries that best match, ranked by BM25 over name, description and body |
 | `mdgraph recall` | Runs the searches in the graph's `RECALL` file and lists the entries they miss |
 | `mdgraph grep <term>` | Searches entry bodies |
 | `mdgraph refs <name>` | Lists the entries that link to `[[name]]` |

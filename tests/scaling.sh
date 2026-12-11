@@ -24,7 +24,7 @@ printf -- '---\ndescription: d\ndate: 2026-01-01\nStanding: True\n---\n' > .mdgr
 ok grep -q 'caps.md' <<<"$($M check)"
 $M check --fix >/dev/null; ok grep -q '^standing: true$' .mdgraph/caps.md
 printf 'volatility target -> mnq-night-sizing\nzzz -> operator-scope\n' > .mdgraph/RECALL
-ok test "$($M recall | tail -1)" = "recall: 1 of 2 entries found in the top 15"
+ok test "$($M recall | tail -1)" = "recall: 1 of 2 entries found by find"
 guard() {  # guard <session> <bash command>: runs the read, then reports whether a write is refused
   local j; j() { perl -MJSON::PP -e 'print encode_json({tool_name=>$ARGV[0], session_id=>$ARGV[1], cwd=>$ARGV[2], tool_input=>{command=>$ARGV[3], file_path=>$ARGV[4]}})' "$@"; }
   j Bash "$1" "$D" "$2" "" | $M hook guard >/dev/null
