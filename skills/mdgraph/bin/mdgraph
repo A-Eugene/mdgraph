@@ -8,6 +8,9 @@ SELF=$(readlink -f "$0")
 MAX_DESCRIPTION=200
 SHOWN_OUTPUT=30000  # Claude Code shows 30,000 characters of a command's output
 MARKS="${TMPDIR:-/tmp}/mdgraph-guard"
+FIND_LIMIT=15
+NEAREST=5
+MAP_MIN_PREFIX=3
 export LC_ALL=C.UTF-8  # awk and ${#s} count characters, not bytes
 
 usage() {
@@ -17,9 +20,16 @@ usage: mdgraph [-g <repo|graph|name>] <command> [args]
 Without -g, the graph is the one for the current directory.
 
   index [topic]              entry names and descriptions, filtered by an ERE topic
+  map                        standing constraints, then name prefixes with their entry counts
+  find <words>               the 15 entries that best match the words, ranked over name,
+                             description and body, each corrected entry with its correction
+  recall                     run the RECALL file's searches and report the entries they miss
   grep [grep flags] <term>   search entry bodies (case-insensitive ERE)
   refs <name>                entries that link to [[name]]
-  new <name> <description>   write an entry dated today, body from stdin
+  new [--standing] <name> <description>
+                             write an entry dated today, body from stdin, and print the
+                             nearest existing entries. --standing marks a constraint that
+                             holds across subjects, so map prints it
   correct <old> <new> [why]  mark <old> as corrected by <new>
   commit [message]           commit the graph's changes
   list                       every graph on this machine
@@ -143,13 +153,123 @@ index_lines() { (cd "$1" && grep -H '^description:' -- *.md 2>/dev/null | sed -E
 entry_count() { (cd "$1" && grep -l '^description:' -- *.md 2>/dev/null | wc -l); }
 frontmatter_end() { awk 'NR==1 && $0!="---"{exit} NR>1 && $0=="---"{print NR; exit}' "$1"; }
 
+index_fits() { [ "$(index_lines "$1" | wc -m)" -le $SHOWN_OUTPUT ]; }
+
 cmd_index() {
   local out; out=$(index_lines "$G")
   if [ -n "${1:-}" ]; then grep -iE -- "$1" <<<"$out"; return 0; fi
   [ ${#out} -gt $SHOWN_OUTPUT ] &&
-    die "the index of $G is ${#out} characters, more than one command's output shows. Filter it: $SELF -g $G index <topic>"
+    die "the index of $G is ${#out} characters, more than one command's output shows. Read its map: $SELF -g $G map . Then search for your task: $SELF -g $G find <words>"
   printf '%s\n' "$out"
 }
+
+entries() {
+  # entries <mode> <graph> [args]: the ranking, map, nearest and recall reads, one perl pass over the entries.
+  perl -CS - "$@" <<'PERL'
+use strict; use warnings;
+my ($mode, $g, @args) = @ARGV;
+my %e;
+opendir my $dh, $g or die "mdgraph: cannot read $g\n";
+for my $f (grep { /\.md$/ } readdir $dh) {
+  open my $fh, '<:encoding(UTF-8)', "$g/$f" or next;
+  my $t = do { local $/; <$fh> }; close $fh;
+  next unless $t =~ /\A---\r?\n(.*?)\r?\n---/s;
+  my $fm = $1;
+  my ($d) = $fm =~ /^description:[ \t]*(.*?)\r?$/m;
+  next unless defined $d;
+  (my $n = $f) =~ s/\.md$//;
+  my ($date) = $fm =~ /^date:[ \t]*"?([0-9-]+)/m;
+  my ($by) = $d =~ /^Corrected by \[\[([^\]]+)\]\]/;
+  $e{$n} = { desc => $d, date => $date // '', by => $by,
+             standing => scalar($fm =~ /^standing:[ \t]*true[ \t]*\r?$/m), text => $t };
+}
+sub stem { my $w = shift; $w =~ s/(?:ing|ed|es|s|ions?)$// if length $w > 4; $w }
+sub words { map { stem($_) } grep { length } split /[^a-z0-9]+/, lc shift }
+
+# BM25 over the name and description, each counted three times, and the whole file.
+my (%tf, %df, %len, $total);
+sub build {
+  for my $n (keys %e) {
+    my @w = words(join ' ', ($n =~ s/-/ /gr) x 3, ($e{$n}{desc}) x 3, $e{$n}{text});
+    $len{$n} = @w; $total += @w;
+    my %seen;
+    for (@w) { $tf{$n}{$_}++; $df{$_}++ unless $seen{$_}++ }
+  }
+}
+sub rank {
+  my ($limit, $skip, @q) = @_;
+  my %q = map { $_ => 1 } words("@q");
+  my $N = keys %len or return ();
+  my $avg = $total / $N;
+  my %score;
+  for my $n (keys %len) {
+    next if defined $skip && $n eq $skip;
+    for my $w (keys %q) {
+      my $f = $tf{$n}{$w} or next;
+      my $idf = log(1 + ($N - $df{$w} + .5) / ($df{$w} + .5));
+      $score{$n} += $idf * $f * 2.2 / ($f + 1.2 * (.25 + .75 * $len{$n} / $avg));
+    }
+  }
+  my @r = sort { $score{$b} <=> $score{$a} || $a cmp $b } keys %score;
+  splice @r, $limit if @r > $limit;
+  @r;
+}
+sub line { my $n = shift; "$n\t$e{$n}{desc}" }
+
+if ($mode eq 'find' || $mode eq 'near') {
+  my ($limit, $skip) = splice @args, 0, 2;
+  build();
+  for my $n (rank($limit, $skip eq '' ? undef : $skip, @args)) {
+    print line($n), "\n";
+    my $by = $e{$n}{by};
+    print "  corrected by ", line($by), "\n" if $mode eq 'find' && defined $by && $e{$by};
+  }
+} elsif ($mode eq 'map') {
+  my $min = shift @args;
+  my @standing = sort grep { $e{$_}{standing} && !defined $e{$_}{by} } keys %e;
+  print "Standing constraints (", scalar @standing, "):\n";
+  print line($_), "\n" for @standing;
+  my (%count, %newest);
+  for my $n (keys %e) {
+    my ($p) = split /-/, $n;
+    $count{$p}++;
+    $newest{$p} = $e{$n}{date} if $e{$n}{date} gt ($newest{$p} // '');
+  }
+  my @big = sort { $count{$b} <=> $count{$a} || $a cmp $b } grep { $count{$_} >= $min } keys %count;
+  my $rest = 0; $rest += $count{$_} for grep { $count{$_} < $min } keys %count;
+  printf "Name prefixes with %d or more entries (%d entries in all, newest date):\n", $min, scalar keys %e;
+  print join("  ", map { "$_ $count{$_} $newest{$_}" } @big), "\n" if @big;
+  print "$rest entries under prefixes with fewer than $min\n" if $rest;
+} elsif ($mode eq 'recall') {
+  my ($limit, $file) = @args;
+  build();
+  open my $fh, '<', $file or die "mdgraph: no RECALL file at $file\n";
+  my ($asked, $missed) = (0, 0);
+  while (<$fh>) {
+    next if /^\s*(#|$)/;
+    my ($q, $want) = /^(.*?)\s*->\s*(.*?)\s*$/ or next;
+    my %got = map { $_ => 1 } rank($limit, undef, $q);
+    for my $w (split ' ', $want) {
+      $asked++;
+      next if $got{$w};
+      $missed++;
+      print "missed: $w", ($e{$w} ? "" : " (no such entry)"), " for: $q\n";
+    }
+  }
+  printf "recall: %d of %d entries found in the top %d\n", $asked - $missed, $asked, $limit;
+  exit($missed ? 1 : 0);
+}
+PERL
+}
+
+cmd_map() { entries map "$G" $MAP_MIN_PREFIX; }
+
+cmd_find() {
+  [ $# -gt 0 ] || die "usage: mdgraph find <words>"
+  entries find "$G" $FIND_LIMIT "" "$@"
+}
+
+cmd_recall() { entries recall "$G" $FIND_LIMIT "$G/RECALL"; }
 
 cmd_grep() {
   [ $# -gt 0 ] || die "usage: mdgraph grep [grep flags] <term>"
@@ -162,20 +282,25 @@ cmd_refs() {
 }
 
 cmd_new() {
-  [ $# -eq 2 ] || die "usage: mdgraph new <name> <description>  (body on stdin)"
-  local name=$1 description=$2 f="$G/$1.md" body="" missing
+  local standing=""
+  [ "${1:-}" = --standing ] && { standing=$'standing: true\n'; shift; }
+  [ $# -eq 2 ] || die "usage: mdgraph new [--standing] <name> <description>  (body on stdin)"
+  local name=$1 description=$2 f="$G/$1.md" body="" missing nearest
   [[ $name =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "name must be lowercase words joined by -: $name"
   [ -e "$f" ] && die "$f already exists. A correction is a new entry: mdgraph correct"
   [[ $description == *$'\n'* ]] && die "the description must be one line"
   [ ${#description} -le $MAX_DESCRIPTION ] || die "the description is ${#description} characters, over $MAX_DESCRIPTION"
   [ -t 0 ] || body=$(cat)
-  printf -- '---\ndescription: %s\ndate: %s\n---\n\n%s\n' "$description" "$(today)" "$body" > "$f"
+  printf -- '---\ndescription: %s\ndate: %s\n%s---\n\n%s\n' "$description" "$(today)" "$standing" "$body" > "$f"
   missing=$(scan "$G" "$name.md" | awk -F'\t' '$2 == "link" { printf "[[%s]] ", $3 }')
   if [ -n "$missing" ]; then
     rm -f "$f"
     die "no entry exists for ${missing% }. Put it on the Source: line or in plain text"
   fi
   echo "$f"
+  nearest=$(entries near "$G" $NEAREST "$name" "${name//-/ } $description")
+  [ -n "$nearest" ] && printf 'Nearest existing entries. If one already records this, delete %s and link that one:\n%s\n' "$f" "$nearest"
+  return 0
 }
 
 cmd_correct() {
@@ -217,7 +342,7 @@ cmd_list() {
     extra=""
     [ "$long" -eq 1 ] && extra=", 1 description over $MAX_DESCRIPTION characters"
     [ "$long" -gt 1 ] && extra=", $long descriptions over $MAX_DESCRIPTION characters"
-    [ "$size" -gt $SHOWN_OUTPUT ] && extra="$extra, index too long to print whole"
+    [ "$size" -gt $SHOWN_OUTPUT ] && extra="$extra, index too long to print whole: read map, then find"
     echo "  $(name_of "$c"): $n entries$extra, $g"
   done < <(all_graphs)
 }
@@ -426,13 +551,15 @@ hook_index() {
 - The CLI is $SELF. -g <repo, graph path or name> picks a graph. Without -g it uses the
   current directory's graph.
 - Before working in a repository with a graph, read its index: mdgraph -g <repo> index
-  An index marked too long below must be filtered: mdgraph -g <repo> index <topic>
-- Before any claim about past work, search entry bodies too: mdgraph -g <repo> grep <term>
+  For an index marked too long below, read its map instead: mdgraph -g <repo> map
+- Before you propose or claim anything about past work, search: mdgraph -g <repo> find <words>
+  It ranks every entry by name, description and body. grep <term> finds exact lines.
 - Before relying on an entry, find the later entries that correct it: mdgraph -g <repo> refs <name>
 - Write an entry when a future session would otherwise repeat the work: a result and its
   numbers, a dead end, an open question, a constraint found the hard way, a trap that cost
   30 minutes or more. Progress narration is not an entry.
-- Write one with: mdgraph -g <repo> new <name> "<description>" <<'EOF' ... EOF
+- Write one with: mdgraph -g <repo> new [--standing] <name> "<description>" <<'EOF' ... EOF
+  --standing marks a constraint that holds across subjects, such as an operator's decision.
   It makes one file at the graph root, dated today. Name it for its subject in the words a
   search would use, never for the finding. The description is one sentence of 200
   characters or fewer that says what you found.
@@ -559,9 +686,17 @@ hook_guard() {
   mkdir -p "$MARKS"
   mark() { echo "$MARKS/$sid${1//\//_}.$2"; }
 
-  if [ "$tool" = Bash ] && [[ $cmd =~ mdgraph([[:space:]]+-g[[:space:]]+([^[:space:]\;\|\&]+))?[[:space:]]+index ]]; then
+  # A read is the whole index of a graph that fits, its map, or a find. A filtered index is not.
+  if [ "$tool" = Bash ] && [[ $cmd =~ mdgraph([[:space:]]+-g[[:space:]]+([^[:space:]\;\|\&]+))?[[:space:]]+(index|map|find)([[:space:]]+([^[:space:]\;\|\&]+))? ]]; then
+    local verb=${BASH_REMATCH[3]} filtered=${BASH_REMATCH[5]:-}
     g=$(cd "${cwd:-.}" 2>/dev/null && graph_of "${BASH_REMATCH[2]:-.}" 2>/dev/null)
-    [ -n "$g" ] && touch "$(mark "$g" read)"
+    if [ -n "$g" ]; then
+      case $verb in
+        index) [ -z "$filtered" ] && index_fits "$g" && touch "$(mark "$g" read)" ;;
+        map) touch "$(mark "$g" read)" ;;
+        find) [ -n "$filtered" ] && touch "$(mark "$g" read)" ;;
+      esac
+    fi
     return 0
   fi
   if { [ "$tool" = Grep ] && [[ $pattern == *description* ]]; } || { [ "$tool" = Bash ] && [[ $cmd == *description* ]]; }; then
@@ -594,14 +729,14 @@ hook_guard() {
   touch "$(mark "$g" $kind)"
 
   n=$(entry_count "$g")
-  if [ "$(index_lines "$g" | wc -c)" -gt $SHOWN_OUTPUT ]; then
-    how="Its index is longer than one command's output shows, and the rest is cut without warning. Filter it for your topic: $SELF -g $g index <topic> ."
-  else
+  if index_fits "$g"; then
     how="Read its index: $SELF -g $g index ."
+  else
+    how="Its index is too long to print. Read its map, which lists its standing constraints: $SELF -g $g map ."
   fi
-  body="$repo has a memory graph at $g ($n entries), to read before changing this repository. $how Search entry bodies too: $SELF -g $g grep <term> . A recorded constraint, dead end or open question may already cover what you are about to do."
+  body="$repo has a memory graph at $g ($n entries), to read before changing this repository. $how Then search for your task: $SELF -g $g find <words> . A recorded constraint, dead end or open question may already cover what you are about to do."
   if [ $mutating = 1 ]; then
-    hook_json deny "$body This first write is refused so that the read happens before the change. Read the index, then retry. This fires once per repository per session."
+    hook_json deny "$body This first write is refused so that the read happens before the change. Read the index or map, then retry. This fires once per repository per session."
   else
     hook_json context "$body"
   fi
@@ -618,10 +753,13 @@ done
 command=${1:-}; [ $# -gt 0 ] && shift
 
 case $command in
-  index|grep|refs|new|correct|commit|resolve) [ -n "$G" ] || G=$(graph_of .) || exit 1 ;;
+  index|map|find|recall|grep|refs|new|correct|commit|resolve) [ -n "$G" ] || G=$(graph_of .) || exit 1 ;;
 esac
 case $command in
   index) cmd_index "$@" ;;
+  map) cmd_map ;;
+  find) cmd_find "$@" ;;
+  recall) cmd_recall ;;
   grep) cmd_grep "$@" ;;
   refs) cmd_refs "$@" ;;
   new) cmd_new "$@" ;;

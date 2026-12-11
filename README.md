@@ -27,6 +27,7 @@ t=1.4 in-sample and 0.2 out. The burst itself is real. The direction is not.
 ```
 
 - `description` is one sentence of 200 characters or fewer. The descriptions together are the index a session reads.
+- An optional `standing: true` marks a constraint that holds across subjects, such as a decision the user made. `mdgraph map` prints these.
 - An entry records numbers and mechanism, never a verdict. A correction is a new entry, and the earlier one gets a `Corrected by [[new-name]]` marker.
 
 **The `mdgraph` CLI** does every operation. `-g` picks a graph by repository path, graph path or name. Without it, the CLI uses the current directory's graph.
@@ -34,9 +35,12 @@ t=1.4 in-sample and 0.2 out. The burst itself is real. The direction is not.
 | Command | What it does |
 |---|---|
 | `mdgraph index [topic]` | Prints entry names and descriptions, filtered by a topic |
+| `mdgraph map` | Prints the standing entries and the name prefixes in use, with counts |
+| `mdgraph find <words>` | Prints the 15 entries that best match, ranked by BM25 over name, description and body |
+| `mdgraph recall` | Runs the searches in the graph's `RECALL` file and lists the entries they miss |
 | `mdgraph grep <term>` | Searches entry bodies |
 | `mdgraph refs <name>` | Lists the entries that link to `[[name]]` |
-| `mdgraph new <name> "<description>"` | Writes an entry dated today, with the body from stdin |
+| `mdgraph new [--standing] <name> "<description>"` | Writes an entry dated today, with the body from stdin, and prints the five nearest entries |
 | `mdgraph correct <old> <new> "<why>"` | Marks `<old>` as corrected by `<new>` |
 | `mdgraph commit` | Commits the graph's files |
 | `mdgraph list` | Lists every graph on the machine |
@@ -47,7 +51,7 @@ t=1.4 in-sample and 0.2 out. The burst itself is real. The direction is not.
 | Hook | Runs on | What it does |
 |---|---|---|
 | `mdgraph hook index` | session start | Prints the rules and one line per graph on the machine |
-| `mdgraph hook guard` | before a tool call | Refuses the first write to a repository until the session has read its graph's index, once per session |
+| `mdgraph hook guard` | before a tool call | Refuses the first write to a repository until the session has read its graph's index, its map or a `find`, once per session |
 | `mdgraph hook nudge` | end of a turn | Warns when the code has had commits since the last graph entry |
 
 `scripts/convert-to-entries.py` (Python 3) splits an older `WORKLOG.md` graph into one file per entry. It runs as a dry run first, and `--apply` writes the entries.

@@ -12,7 +12,7 @@ description: >-
   out. Load it before you assert anything about past work, because a compacted
   session keeps its conclusions and loses the reasons behind them. Load it when `mdgraph check` reports problems or an mdgraph command fails. Use it to set up
   memory in a repository that has none. Reading an existing graph needs no
-  skill: run `mdgraph index` or grep it.
+  skill: run `mdgraph index`, `mdgraph map` or `mdgraph find <words>`.
 ---
 
 # mdgraph
@@ -29,8 +29,10 @@ name. Without `-g`, the CLI uses the graph of the current directory.
 
 **Without hooks,** nothing prints the session-start card and nothing holds your
 first write. This happens in an agent that runs no hooks, such as Antigravity.
-Do the hooks' work yourself: run `mdgraph list` once per session, and run
-`mdgraph -g <repo> index` before your first change in a repository.
+Do the hooks' work yourself: run `mdgraph list` once per session, and before
+your first change in a repository run `mdgraph -g <repo> index`, or
+`mdgraph -g <repo> map` when `list` marks its index too long, then
+`mdgraph -g <repo> find <words>` for your task.
 
 **Entries record what happened. They do not argue.** Give enough mechanism and
 numbers for a reader to reach their own conclusion. "p99 went from 4.2 s to
@@ -70,7 +72,8 @@ t=1.4 in-sample and 0.2 out. The burst is real. The direction is not.
 - **Relates:** [[mgc-open-one-sided-commitment]]
 ```
 
-**Both frontmatter fields are required.**
+**Both frontmatter fields are required.** A third, `standing: true`, is
+optional.
 
 - `description` is one sentence of 200 characters or fewer that makes sense
   alone. It is the whole index. Sessions read descriptions and little else, and
@@ -78,6 +81,10 @@ t=1.4 in-sample and 0.2 out. The burst is real. The direction is not.
   found, not what the entry is about.
 - `date` is the day you found it. File times do not survive a clone, and git
   dates describe the commit, so this is the only date that lasts.
+- `standing: true` marks a constraint that holds across subjects: a decision
+  the user made, a venue's rule, a scope limit. `mdgraph map` prints every
+  standing entry that has no correction, so a session reads it before working on
+  any subject. Most entries are about one subject and leave it out.
 
 **Frontmatter makes a file an entry.** A README or scratch file at the graph
 root has none, so nothing indexes it. That is the only boundary. No directory
@@ -106,7 +113,7 @@ still counts toward whatever refers to it.
 ## Writing
 
 ```bash
-mdgraph -g <repo> new <name> "<description>" <<'EOF'
+mdgraph -g <repo> new [--standing] <name> "<description>" <<'EOF'
 <body>
 EOF
 mdgraph -g <repo> correct <old> <new> "<what changed>"
@@ -115,12 +122,19 @@ mdgraph -g <repo> commit ["<message>"]
 
 - `new` writes `<name>.md` dated today. It refuses a name that exists, a name
   that is not lowercase words joined by `-`, a description over 200 characters
-  or on several lines, and a `[[name]]` that names no entry.
+  or on several lines, and a `[[name]]` that names no entry. `--standing` adds
+  `standing: true`. After writing, it prints the five existing entries nearest
+  to the new one. If one of them already records the same finding, delete the
+  new file and link that entry where you needed it.
 - `correct` marks `<old>` as corrected by `<new>`, as rule 1 below describes.
   `<new>` must exist and must link `[[old]]`.
 - `commit` commits only the graph's files. The default message lists the entry
   names.
 - Writing a file by hand in the format above also works.
+
+Start a name with the prefix its subject already uses, such as `eurusd-`,
+`mnq-` or `prime-`. `mdgraph map` lists the prefixes in use. The prefix is
+how `index <prefix>` collects one subject's entries.
 
 ## The rules
 
@@ -128,9 +142,10 @@ mdgraph -g <repo> commit ["<message>"]
    different files, so they cannot collide. A correction is a new entry that
    links the one it corrects. The earlier entry stays exactly as written,
    because it is what makes the correction make sense. The rule protects what
-   the writer believed, not how they typed it. So you may fix these four things in place, since no claim changes: brackets around a word that never named an
-   entry, a misspelled field name, a typo, and a description shortened to fit
-   200 characters that still says the same thing.
+   the writer believed, not how they typed it. So you may fix these five things in place, since no claim changes: brackets around a word that never named an
+   entry, a misspelled field name, a typo, a description shortened to fit
+   200 characters that still says the same thing, and a `standing: true` line
+   added to an existing entry.
 
    **Mark the corrected entry where the index shows it.** The writer of a
    correction puts `Corrected by [[new-name]] (YYYY-MM-DD): ` at the start of
@@ -216,19 +231,32 @@ has no memory while the hooks have indexed its entries in every session.
 
 ## Reading
 
-Reading takes three operations. There is no similarity search and no query
-layer. Each command wraps one grep:
+Every read is plain text matching over the entry files. No model runs, and no
+second file holds a copy of the entries that could fall out of step with them.
 
-| Command | What it prints | The grep it runs |
-|---|---|---|
-| `mdgraph index [topic]` | every entry name and description, or those matching `topic` | `grep -h "^description:" <graph>/*.md` |
-| `mdgraph grep <term>` | matching lines in entry bodies | `grep -rn "<term>" <graph>` |
-| `mdgraph refs <name>` | entries that link to `[[name]]` | `grep -rl "\[\[<name>\]\]" <graph>` |
+| Command | What it prints |
+|---|---|
+| `mdgraph index [topic]` | every entry name and description, or those whose line matches `topic`: `grep -h "^description:" <graph>/*.md` |
+| `mdgraph map` | the standing entries, then each name prefix with 3 or more entries, its count and its newest date |
+| `mdgraph find <words>` | the 15 entries that best match the words, best first, ranked by BM25 over the name, the description and the body. Each corrected entry is followed by its correction. |
+| `mdgraph grep <term>` | matching lines in entry bodies: `grep -rn "<term>" <graph>` |
+| `mdgraph refs <name>` | entries that link to `[[name]]`: `grep -rl "\[\[<name>\]\]" <graph>` |
 
-Before any claim about past work, search entry bodies with `grep`, not only the
-index. A description that starts with `Corrected by [[name]]` has a
+BM25 is the keyword ranking that search engines use: an entry scores higher the
+more often it uses a search word, and a rare word counts for more than a common
+one. So `find volatility target` returns an entry whose name says "predicted
+volatility" and whose body says "target" once, which a filter on descriptions
+alone misses.
+
+Before you propose a test or claim anything about past work, run `find` with
+the words of your task, and run it again with the words the subject goes by in
+the graph's names. A description that starts with `Corrected by [[name]]` has a
 correction: read that entry. Before relying on an entry, also run `refs` on its
 name, since a later entry can qualify it without marking it corrected.
+
+**A subagent's brief never holds the whole index.** Give it the `find` results
+for its task, or `index <prefix>` for the subjects it works on, and the standing
+entries from `map`.
 
 At the start of every session, a hook prints one line per graph on the machine:
 its name, its entry count, and its path. It prints no contents, because a graph
@@ -236,13 +264,30 @@ is memory for one repository and a session working elsewhere has no use for it.
 When you start work in a repository, read that graph's index yourself with
 `mdgraph index`. Claude Code cuts a command's output past 30,000 characters
 without warning. The startup line marks an index that long as too long to print
-whole, and `mdgraph index` then refuses to print it. Filter it for your topic:
-`mdgraph index <topic>`. That read keeps a standing constraint in front of you.
-Until a session has read the index, the first write it makes in that repository
-is refused, once, so that the read happens before the change. The guard covers
+whole, and `mdgraph index` then refuses to print it. Read `mdgraph map`
+instead, which keeps the standing constraints in front of you, then `find` for
+your task. Until a session has read the whole index of a graph that fits, its
+map, or a `find`, the first write it makes in that repository is refused, once,
+so that the read happens before the change. A filtered `index` does not count,
+because a filter that matches nothing reads nothing. The guard covers
 repositories under `$MDGRAPH_PROJECTS` (default `~/Projects`), registered
 projects, and any other git checkout outside your home folder. For a graph it
 does not cover, read the index yourself before the first change.
+
+## Recall
+
+A `RECALL` file at the graph root holds searches that must keep working. It has
+no frontmatter, so it is not an entry. Each line is the words of one search,
+then `->`, then the entries that search must return:
+
+```text
+volatility target -> mnq-night-sizing-by-predicted-volatility
+```
+
+Add a line each time a search missed an entry it should have found, in the
+words of the search that missed, never in the words of the entry. `mdgraph
+recall` runs every line through `find` and lists each entry that falls outside
+the top 15. It exits with status 1 when any does.
 
 ## Checking and repairing
 
