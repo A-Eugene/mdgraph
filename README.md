@@ -51,7 +51,7 @@ t=1.4 in-sample and 0.2 out. The burst itself is real. The direction is not.
 | Hook | Runs on | What it does |
 |---|---|---|
 | `mdgraph hook index` | session start | Prints the rules and one line per graph on the machine |
-| `mdgraph hook guard` | before a tool call | Refuses the first write to a repository until the session has read its graph's index, its map or a `find`, once per session |
+| `mdgraph hook guard` | before a tool call | Refuses the first write to a repository until the session has read its graph's whole index or its map, once per session |
 | `mdgraph hook nudge` | end of a turn | Warns when the code has had commits since the last graph entry |
 
 `scripts/convert-to-entries.py` (Python 3) splits an older `WORKLOG.md` graph into one file per entry. It runs as a dry run first, and `--apply` writes the entries.

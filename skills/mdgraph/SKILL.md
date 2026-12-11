@@ -84,7 +84,10 @@ optional.
 - `standing: true` marks a constraint that holds across subjects: a decision
   the user made, a venue's rule, a scope limit. `mdgraph map` prints every
   standing entry that has no correction, so a session reads it before working on
-  any subject. Most entries are about one subject and leave it out.
+  any subject. Most entries are about one subject and leave it out. Mark an
+  entry standing only when you can name who made the rule. `mdgraph correct`
+  marks the correction of a standing entry standing too, so the rule stays in
+  the map.
 
 **Frontmatter makes a file an entry.** A README or scratch file at the graph
 root has none, so nothing indexes it. That is the only boundary. No directory
@@ -134,7 +137,8 @@ mdgraph -g <repo> commit ["<message>"]
 
 Start a name with the prefix its subject already uses, such as `eurusd-`,
 `mnq-` or `prime-`. `mdgraph map` lists the prefixes in use. The prefix is
-how `index <prefix>` collects one subject's entries.
+how `index '^<prefix>-'` collects the entries named for one subject. Older names
+do not all follow it, so `find` is the read that covers a subject.
 
 ## The rules
 
@@ -238,7 +242,7 @@ second file holds a copy of the entries that could fall out of step with them.
 |---|---|
 | `mdgraph index [topic]` | every entry name and description, or those whose line matches `topic`: `grep -h "^description:" <graph>/*.md` |
 | `mdgraph map` | the standing entries, then each name prefix with 3 or more entries, its count and its newest date |
-| `mdgraph find <words>` | the 15 entries that best match the words, best first, ranked by BM25 over the name, the description and the body. Each corrected entry is followed by its correction. |
+| `mdgraph find <words>` | the 15 entries that best match the words, best first, ranked by BM25 over the name, the description and the body. A corrected entry prints under its correction. |
 | `mdgraph grep <term>` | matching lines in entry bodies: `grep -rn "<term>" <graph>` |
 | `mdgraph refs <name>` | entries that link to `[[name]]`: `grep -rl "\[\[<name>\]\]" <graph>` |
 
@@ -255,8 +259,7 @@ correction: read that entry. Before relying on an entry, also run `refs` on its
 name, since a later entry can qualify it without marking it corrected.
 
 **A subagent's brief never holds the whole index.** Give it the `find` results
-for its task, or `index <prefix>` for the subjects it works on, and the standing
-entries from `map`.
+for its task and the standing entries from `map`.
 
 At the start of every session, a hook prints one line per graph on the machine:
 its name, its entry count, and its path. It prints no contents, because a graph
@@ -266,10 +269,11 @@ When you start work in a repository, read that graph's index yourself with
 without warning. The startup line marks an index that long as too long to print
 whole, and `mdgraph index` then refuses to print it. Read `mdgraph map`
 instead, which keeps the standing constraints in front of you, then `find` for
-your task. Until a session has read the whole index of a graph that fits, its
-map, or a `find`, the first write it makes in that repository is refused, once,
-so that the read happens before the change. A filtered `index` does not count,
-because a filter that matches nothing reads nothing. The guard covers
+your task. Until a session has read the whole index of a graph that fits, or
+its map, the first write it makes in that repository is refused, once, so that
+the read happens before the change. A filtered `index` or a `find` does not
+count, because either can print nothing and neither prints the standing
+entries. The guard covers
 repositories under `$MDGRAPH_PROJECTS` (default `~/Projects`), registered
 projects, and any other git checkout outside your home folder. For a graph it
 does not cover, read the index yourself before the first change.
@@ -281,7 +285,7 @@ no frontmatter, so it is not an entry. Each line is the words of one search,
 then `->`, then the entries that search must return:
 
 ```text
-volatility target -> mnq-night-sizing-by-predicted-volatility
+volatility target -> sizing-the-night-by-predicted-volatility-saves-no-variance-and-mnq-night-dips-run-deeper-and-recover-more-than-chance
 ```
 
 Add a line each time a search missed an entry it should have found, in the

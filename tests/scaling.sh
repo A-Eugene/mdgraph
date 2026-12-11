@@ -12,9 +12,17 @@ $M new --standing old-rule "A rule" <<<'x' >/dev/null
 $M new fix-rule "Fixes [[old-rule]]" <<<'[[old-rule]]' >/dev/null
 $M correct old-rule fix-rule >/dev/null
 ok grep -q '^mnq-night-sizing' <<<"$($M find volatility target)"
-ok grep -q '^  corrected by fix-rule' <<<"$($M find rule)"
+ok test "$($M find rule | cut -f1)" = "$(printf 'fix-rule\n  corrects old-rule')"
+ok test "$($M find rule | cut -f1)" = "$($M find rules | cut -f1)"
+ok grep -q '^standing: true' .mdgraph/fix-rule.md
+ok test -z "$($M find zzzqqq 2>/dev/null)"
+$M find zzzqqq 2>/dev/null; ok test $? = 1
 ok grep -q '^operator-scope' <<<"$($M map)"
 ok test -z "$($M map | grep '^old-rule')"
+ok grep -q '^fix-rule' <<<"$($M map)"
+printf -- '---\ndescription: d\ndate: 2026-01-01\nStanding: True\n---\n' > .mdgraph/caps.md
+ok grep -q 'caps.md' <<<"$($M check)"
+$M check --fix >/dev/null; ok grep -q '^standing: true$' .mdgraph/caps.md
 printf 'volatility target -> mnq-night-sizing\nzzz -> operator-scope\n' > .mdgraph/RECALL
 ok test "$($M recall | tail -1)" = "recall: 1 of 2 entries found in the top 15"
 guard() {  # guard <session> <bash command>: runs the read, then reports whether a write is refused
@@ -26,6 +34,7 @@ ok test "$(guard s1 'mdgraph index zzz')" = refused
 ok test "$(guard s2 'mdgraph index')" = allowed
 ok test "$(guard s3 'mdgraph -g demo map; ls')" = allowed
 ok test "$(guard s4 'mdgraph find')" = refused
-ok test "$(guard s5 'mdgraph find night')" = allowed
+ok test "$(guard s5 'mdgraph find night')" = refused
+ok test "$(guard s6 "grep description $D/.mdgraph/nothing.md")" = refused
 [ $fail = 0 ] && echo "all passed"
 exit $fail

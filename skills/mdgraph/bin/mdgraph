@@ -183,7 +183,13 @@ for my $f (grep { /\.md$/ } readdir $dh) {
   $e{$n} = { desc => $d, date => $date // '', by => $by,
              standing => scalar($fm =~ /^standing:[ \t]*true[ \t]*\r?$/m), text => $t };
 }
-sub stem { my $w = shift; $w =~ s/(?:ing|ed|es|s|ions?)$// if length $w > 4; $w }
+sub stem {
+  # Singular, plural and -ing/-ed forms share one stem: rule, rules, ruled; size, sizing.
+  my $w = shift;
+  $w =~ s/ies$/y/ or $w =~ s/sses$/ss/ or ($w !~ /(?:ss|us|is|news)$/ and $w =~ s/s$//);
+  $w =~ s/(?:ing|ed)$// if length $w > 5;
+  $w =~ s/e$// if length $w > 3;
+  $w }
 sub words { map { stem($_) } grep { length } split /[^a-z0-9]+/, lc shift }
 
 # BM25 over the name and description, each counted three times, and the whole file.
@@ -219,10 +225,24 @@ sub line { my $n = shift; "$n\t$e{$n}{desc}" }
 if ($mode eq 'find' || $mode eq 'near') {
   my ($limit, $skip) = splice @args, 0, 2;
   build();
-  for my $n (rank($limit, $skip eq '' ? undef : $skip, @args)) {
-    print line($n), "\n";
+  my @hits = rank($limit, $skip eq '' ? undef : $skip, @args);
+  if ($mode eq 'near') { print line($_), "\n" for @hits; exit 0 }
+  @hits or do { print STDERR "mdgraph: no entry matches '@args'. Try the words the graph's names use\n"; exit 1 };
+  # A corrected entry prints under its correction, and each correction heads one group.
+  my (@heads, %under);
+  for my $n (@hits) {
     my $by = $e{$n}{by};
-    print "  corrected by ", line($by), "\n" if $mode eq 'find' && defined $by && $e{$by};
+    my $head = defined $by && $e{$by} ? $by : $n;
+    push @heads, $head unless exists $under{$head};
+    push @{ $under{$head} }, $n if $head ne $n;
+    $under{$head} //= [];
+  }
+  for my $h (@heads) {
+    print line($h), "\n";
+    for my $n (@{ $under{$h} }) {
+      (my $d = $e{$n}{desc}) =~ s/^Corrected by \[\[[^\]]+\]\] \([0-9-]+\): //;
+      print "  corrects $n\t$d\n";
+    }
   }
 } elsif ($mode eq 'map') {
   my $min = shift @args;
@@ -319,6 +339,11 @@ cmd_correct() {
     { print }
     NR == end { print ""; print marker }' "$old" > "$old.tmp" && mv "$old.tmp" "$old"
   echo "$old"
+  if grep -q '^standing: true' "$old" && ! grep -q '^standing: true' "$G/$new.md"; then
+    end=$(frontmatter_end "$G/$new.md")
+    sed -i "${end}i standing: true" "$G/$new.md"
+    echo "$1 was standing, so $new is now standing: true"
+  fi
 }
 
 cmd_commit() {
@@ -389,6 +414,7 @@ scan() {
         if ($0 !~ /^description:/) badcase = 1
         if (++ndesc == 1) { desc = $0; sub(/^[^:]*: */, "", desc) }
       }
+      if (key ~ /^standing *:/ && $0 !~ /^standing: true$/) badcase = 1
       if (key ~ /^date *:/) {
         if ($0 !~ /^date:/) badcase = 1
         if (++ndate == 1) { date = $0; sub(/^[^:]*: */, "", date); gsub(/^"|"$/, "", date) }
@@ -414,8 +440,8 @@ fix_entry() {
   end=$(frontmatter_end "$f")
   case $kind in
     fieldcase)
-      sed -i -E "2,$((end - 1))s/^(description|date) *:/\L\1:/I" "$f"
-      fixed "$f" "field names spelled description: and date:" ;;
+      sed -i -E "2,$((end - 1))s/^(description|date|standing) *:/\L\1:/I; 2,$((end - 1))s/^standing: *(true|yes)\s*$/standing: true/I" "$f"
+      fixed "$f" "field names spelled description:, date: and standing: true" ;;
     folded)
       awk -v end="$end" '
         NR < end && /^description: *([>|][-+]?)? *$/ { collect = 1; text = ""; next }
@@ -450,7 +476,7 @@ describe() {
   case $1 in
     nofm) echo "has a description: line but no --- frontmatter, so the index skips it" ;;
     unclosed) echo "frontmatter is never closed with ---" ;;
-    fieldcase) echo "a field name is not spelled description: or date:" ;;
+    fieldcase) echo "a field is not spelled description:, date: or standing: true" ;;
     nodesc) echo "has no description: field" ;;
     multidesc) echo "has $2 description: fields" ;;
     folded) echo "description spans several lines, so the index shows only its first" ;;
@@ -661,7 +687,7 @@ hook_json() {
 hook_guard() {
   # PreToolUse: the first write into a repository with a graph is refused until the session
   # has read the graph's index, once per session per repository.
-  local tool sid cwd pattern cmd p rp r repo="" g n kind mutating=0 reading=0 how body
+  local tool sid cwd pattern cmd p rp r repo="" g n kind mutating=0 how body
   local -a raw=() paths=()
   # Fields, then every path the tool names, NUL-separated.
   readarray -td '' raw < <(perl -MJSON::PP -0777 -ne '
@@ -670,7 +696,7 @@ hook_guard() {
     my $cmd = $t->{command} // "";
     print join("\0", $d->{tool_name} // "", $d->{session_id} // "nosession", $d->{cwd} // "",
                $t->{pattern} // "", $cmd), "\0";
-    print "$_\0" for grep { defined && !ref } @$t{qw(file_path notebook_path path)};
+    print "$_\0" for grep { defined && !ref && length } @$t{qw(file_path notebook_path path)};
     if (($d->{tool_name} // "") eq "Bash") {
       print "$1\0" while $cmd =~ m{(?<![\w.-])((?:/|[A-Za-z]:[\\/])[^\s\x27"`;|&<>()]+)}g;
     }
@@ -686,21 +712,18 @@ hook_guard() {
   mkdir -p "$MARKS"
   mark() { echo "$MARKS/$sid${1//\//_}.$2"; }
 
-  # A read is the whole index of a graph that fits, its map, or a find. A filtered index is not.
-  if [ "$tool" = Bash ] && [[ $cmd =~ mdgraph([[:space:]]+-g[[:space:]]+([^[:space:]\;\|\&]+))?[[:space:]]+(index|map|find)([[:space:]]+([^[:space:]\;\|\&]+))? ]]; then
+  # A read is the whole index of a graph that fits, or its map. A filtered index or a find is not,
+  # since either can print nothing and neither prints the standing entries.
+  if [ "$tool" = Bash ] && [[ $cmd =~ mdgraph([[:space:]]+-g[[:space:]]+([^[:space:]\;\|\&]+))?[[:space:]]+(index|map)([[:space:]]+([^[:space:]\;\|\&]+))? ]]; then
     local verb=${BASH_REMATCH[3]} filtered=${BASH_REMATCH[5]:-}
     g=$(cd "${cwd:-.}" 2>/dev/null && graph_of "${BASH_REMATCH[2]:-.}" 2>/dev/null)
     if [ -n "$g" ]; then
       case $verb in
         index) [ -z "$filtered" ] && index_fits "$g" && touch "$(mark "$g" read)" ;;
         map) touch "$(mark "$g" read)" ;;
-        find) [ -n "$filtered" ] && touch "$(mark "$g" read)" ;;
       esac
     fi
     return 0
-  fi
-  if { [ "$tool" = Grep ] && [[ $pattern == *description* ]]; } || { [ "$tool" = Bash ] && [[ $cmd == *description* ]]; }; then
-    reading=1
   fi
 
   # A graph directory is itself a repository-shaped path under $PROJECTS, so check this first.
@@ -710,7 +733,6 @@ hook_guard() {
     [ -n "$g" ] || continue
     rp=$(realpath -m "$p")
     if [ "$rp" = "$g" ] || [[ $rp == "$g"/* ]]; then
-      [ $reading = 1 ] && touch "$(mark "$g" read)"
       return 0
     fi
   done
