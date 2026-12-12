@@ -29,7 +29,7 @@ printf -- '---\ndescription: d\ndate: 2026-01-01\nStanding: True\n---\n' > .mdgr
 ok grep -q 'caps.md' <<<"$($M check)"
 $M check --fix >/dev/null; ok grep -q '^standing: true$' .mdgraph/caps.md
 printf 'volatility target -> mnq-night-sizing\nzzz -> operator-scope\n' > .mdgraph/RECALL
-ok test "$($M recall | tail -1)" = "recall: 1 of 2 entries found by find, ranked by words only"
+ok test "$($M recall | tail -1)" = "recall: 1 of 2 entries found by find, ranked by words only in 2 searches"
 guard() {  # guard <session> <bash command>: runs the read, then reports whether a write is refused
   local j; j() { perl -MJSON::PP -e 'print encode_json({tool_name=>$ARGV[0], session_id=>$ARGV[1], cwd=>$ARGV[2], tool_input=>{command=>$ARGV[3], file_path=>$ARGV[4]}})' "$@"; }
   j Bash "$1" "$D" "$2" "" | $M hook guard >/dev/null
@@ -41,14 +41,15 @@ ok test "$(guard s3 'mdgraph -g demo map; ls')" = allowed
 ok test "$(guard s4 'mdgraph find')" = refused
 ok test "$(guard s5 'mdgraph find night')" = refused
 ok test "$(guard s6 "grep description $D/.mdgraph/nothing.md")" = refused
-if [ -x "$PY" ]; then
+if [ -x "$PY" ] && [ -d "$MODELS" ]; then
   export MDGRAPH_PYTHON=$PY; mkdir -p "$T/cache/mdgraph"; ln -s "$MODELS" "$T/cache/mdgraph/models"
   ok test "$($M find how many contracts to hold overnight | head -1 | cut -f1)" = mnq-night-sizing
-  ok test "$($M recall | tail -1)" = "recall: 2 of 2 entries found by find, ranked by words and meaning"
+  ok test "$($M recall | tail -1)" = "recall: 2 of 2 entries found by find, ranked by words and meaning in 2 searches"
   echo 'body edited' >> .mdgraph/mnq-night-sizing.md; $M find night >/dev/null
-  ok test "$("$PY" -c 'import glob, numpy; print(len(numpy.load(glob.glob("'"$T"'/cache/mdgraph/*.npz")[0])["hashes"]))')" = 5
+  cached=$("$PY" -c 'import glob, numpy; print(*sorted(numpy.load(glob.glob("'"$T"'/cache/mdgraph/*.npz")[0])["hashes"]))')
+  ok test "$cached" = "$(sha1sum .mdgraph/*.md | cut -d' ' -f1 | sort | tr '\n' ' ' | sed 's/ $//')"
 else
-  echo "skipped the meaning tests: no Python with fastembed at $PY"
+  echo "skipped the meaning tests: no Python with fastembed at $PY, or no model in $MODELS"
 fi
 [ $fail = 0 ] && echo "all passed"
 exit $fail

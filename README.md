@@ -36,7 +36,7 @@ t=1.4 in-sample and 0.2 out. The burst itself is real. The direction is not.
 |---|---|
 | `mdgraph index [topic]` | Prints entry names and descriptions, filtered by a topic |
 | `mdgraph map` | Prints the standing entries |
-| `mdgraph find <words>` | Prints the 12 entries that best match, ranked over name, description and body by shared words (BM25) and by meaning (a local embedding model) |
+| `mdgraph find <words>` | Prints the 12 entries that best match (up to 15 for `a \| b \| c`), ranked over name, description and body by shared words (BM25) and by meaning (a local embedding model) |
 | `mdgraph recall` | Runs the searches in the graph's `RECALL` file and lists the entries they miss |
 | `mdgraph grep <term>` | Searches entry bodies |
 | `mdgraph refs <name>` | Lists the entries that link to `[[name]]` |
@@ -117,8 +117,8 @@ cd mdgraph
 
 | System | Needs |
 |---|---|
-| Linux | bash 4 or later, git and perl. For `find`'s meaning ranking, python3 with venv and pip: `install.sh` puts fastembed and its model, about 300 MB, in `~/.local/share/mdgraph/venv` and `~/.cache/mdgraph`. Without them `find` ranks by words alone. |
-| Windows | Git for Windows, whose Git Bash brings bash, perl, GNU sed and coreutils. Run `install.sh` from Git Bash. |
+| Linux | bash 4 or later, git and perl. For `find`'s meaning ranking, python3 with venv and pip: `install.sh` puts fastembed, about 230 MB, in `~/.local/share/mdgraph/venv`, and the first search downloads the model, about 70 MB, to `~/.cache/mdgraph`. Without them `find` ranks by words alone. |
+| Windows | Git for Windows, whose Git Bash brings bash, perl, GNU sed and coreutils. Run `install.sh` from Git Bash. `find` ranks by words alone. |
 | macOS | `brew install bash gnu-sed coreutils`, with GNU sed and coreutils first on `PATH` |
 
 Linux is tested. Windows and macOS have not been run yet.

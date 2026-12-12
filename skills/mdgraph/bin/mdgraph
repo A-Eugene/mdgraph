@@ -11,7 +11,7 @@ FIND_LIMIT=15
 FIND_MIN=3
 FIND_CUTOFF=0.4     # find stops at the first entry scoring under this share of the best score
 WHOLE_INDEX=8000    # past this many characters, map and find cost fewer tokens than the whole index
-FUSED_LIMIT=12      # find prints this many entries when it ranks by words and meaning
+FUSED_LIMIT=12      # find prints this many entries per alternative when it ranks by words and meaning
 NEAREST=5
 export MDGRAPH_PYTHON="${MDGRAPH_PYTHON:-$HOME/.local/share/mdgraph/venv/bin/python}"
 export LC_ALL=C.UTF-8  # awk and ${#s} count characters, not bytes
@@ -29,6 +29,7 @@ Without -g, the graph is the one for the current directory.
                              correction above the entries it corrects. Without the embedding
                              model it ranks by words only and prints 3 to 15.
                              find 'a | b | c' takes turns between the alternatives' rankings
+                             and prints up to 15
   recall                     run the RECALL file's searches and report the entries they miss
   grep [grep flags] <term>   search entry bodies (case-insensitive ERE)
   refs <name>                entries that link to [[name]]
@@ -234,7 +235,7 @@ sub rank {
   my $i = 0;
   grep { $i++ < $min || $score{$_} >= $cut * $score{$r[0]} } @r;
 }
-my $by_meaning = 0;
+my %ranked_by;  # how many searches ranked by "words and meaning" and how many by "words only"
 sub meaning {
   # Each query's ranking of every entry by embedding similarity, or nothing when the model is unavailable.
   return () unless -x $ENV{MDGRAPH_PYTHON} && -f $ENV{MDGRAPH_EMBED};
@@ -242,7 +243,6 @@ sub meaning {
   my @lists = map { chomp; [split /\t/] } <$p>;
   close $p;
   return () if $? || @lists != @_;
-  $by_meaning = 1;
   @lists;
 }
 sub fused {
@@ -264,6 +264,7 @@ sub search {
   my @parts = grep { /\S/ } split /\|/, $text;
   @parts = ($text) if @parts < 2;
   my @meaning = meaning(@parts);
+  $ranked_by{@meaning ? "words and meaning" : "words only"}++;
   my @lists = map { [@meaning ? fused($fused, $skip, $parts[$_], $meaning[$_]) : rank($limit, $min, $cut, $skip, $parts[$_])] } 0 .. $#parts;
   return @{ $lists[0] } if @lists == 1;
   my (%seen, @hits);
@@ -317,7 +318,7 @@ if ($mode eq 'find' || $mode eq 'near') {
     }
   }
   printf "recall: %d of %d entries found by find, ranked by %s\n", $asked - $missed, $asked,
-    $by_meaning ? "words and meaning" : "words only";
+    join ", ", map { "$_ in $ranked_by{$_} " . ($ranked_by{$_} == 1 ? "search" : "searches") } sort keys %ranked_by;
   exit($missed ? 1 : 0);
 }
 PERL

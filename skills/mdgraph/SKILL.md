@@ -237,7 +237,7 @@ matching over the entry files.
 |---|---|
 | `mdgraph index [topic]` | every entry name and description, or those whose line matches `topic`: `grep -h "^description:" <graph>/*.md` |
 | `mdgraph map` | the standing entries |
-| `mdgraph find <words>` | the 12 entries that best match the words, best first. A corrected entry prints under its correction. Separate alternatives with `\|`, as in `find 'vol target \| risk parity \| trend following'`, and the results take turns between each alternative's own ranking, so one alternative cannot crowd out the rest. |
+| `mdgraph find <words>` | the 12 entries that best match the words, best first. A corrected entry prints under its correction. Separate alternatives with `\|`, as in `find 'vol target \| risk parity \| trend following'`, and the results take turns between each alternative's own ranking, so one alternative cannot crowd out the rest. A search with alternatives prints up to 15. |
 | `mdgraph grep <term>` | matching lines in entry bodies: `grep -rn "<term>" <graph>` |
 | `mdgraph refs <name>` | entries that link to `[[name]]`: `grep -rl "\[\[<name>\]\]" <graph>` |
 
@@ -252,19 +252,29 @@ matching over the entry files.
   the search into vectors, and entries whose vectors lie close to the search's
   rank high even when they share no word with it. It matches topics, not claims:
   "the filter works" and "the filter does not work" lie close together, so read
-  the description before you rely on an entry.
+  the description before you rely on an entry. The model reads about the first
+  400 words of an entry, so the meaning ranking misses a point made only later
+  in a long body. The word ranking reads the whole body.
 
 Each entry's two ranks are merged by reciprocal rank fusion: its score is
 1/(61 + word rank) + 1/(61 + meaning rank), counting ranks from 0. The vectors
 sit in `~/.cache/mdgraph`, outside the graph, keyed by each file's content, so
 an edited entry is embedded again at the next search. When more than 20 entries
 lack a vector, as on a graph's first search, `find` embeds them in the
-background and ranks by words alone until that finishes.
+background and ranks by words alone until that finishes. Only one build runs on
+the machine at a time, and none starts while less than 1,000 MB of memory is
+free.
+
+The meaning ranking orders every entry, so `find` always prints 12 entries,
+even for words no entry contains. The first entries may still be unrelated, so
+read their descriptions.
 
 Without the embedding model, `find` ranks by words alone. It then prints at
 least 3 and at most 15 entries, and after the third stops at the first entry
-scoring under 40% of the best. `install.sh` sets the model up in
-`~/.local/share/mdgraph/venv`. `MDGRAPH_PYTHON` names a different Python that
+scoring under 40% of the best. It prints nothing and exits with status 1 when
+no entry shares a word with the search. `install.sh` installs fastembed in
+`~/.local/share/mdgraph/venv`, and the first search downloads the model, about
+70 MB, to `~/.cache/mdgraph/models`. `MDGRAPH_PYTHON` names a different Python that
 has `fastembed` installed.
 
 Before you propose a test or claim anything about past work, run `find` with

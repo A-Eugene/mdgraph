@@ -3,21 +3,26 @@
 
 One line per query, entry names separated by tabs, most similar first. Vectors are cached per graph
 and recomputed only for entries whose file changed. When more than INLINE_MAX entries lack a vector,
-it starts a background build and exits with BUILDING, so the caller ranks by words for now.
+it starts a background build and exits with BUILDING, so the caller ranks by words for now. Any other
+failure prints one line and exits 1, and the caller ranks by words.
 """
-import fcntl, hashlib, os, re, subprocess, sys, warnings
+import hashlib, os, re, subprocess, sys, warnings
 
 os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 os.environ.setdefault("HF_HUB_VERBOSITY", "error")
 warnings.filterwarnings("ignore", module="huggingface_hub")
-import numpy as np
-from fastembed import TextEmbedding
+try:
+    import numpy as np
+    from fastembed import TextEmbedding
+except ImportError as e:
+    sys.exit(f"mdgraph: the meaning ranking needs numpy and fastembed ({e}); this search ranks by words only")
 
 MODEL = "BAAI/bge-small-en-v1.5"
 THREADS = 2
 BATCH = 8           # fastembed's default batch of 256 padded texts takes about 5 GB of memory
 INLINE_MAX = 20     # entries to embed during a search; more than this go to a background build
 BUILDING = 3
+BUILD_MIN_FREE_MB = 1000  # a build holds about 600 MB; below this much free memory it waits for a later search
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "mdgraph")
 
 
@@ -65,27 +70,36 @@ def refresh(graph: str, wanted: dict, have: dict) -> dict:
     if todo:
         vectors = model().passage_embed([t for _, t in todo], batch_size=BATCH)
         have.update(zip([h for h, _ in todo], vectors))
+    path = cache_path(graph)
+    have = {**load(path), **have}  # a build may have saved since this process loaded the cache
     keep = {h: have[h] for h, _ in wanted.values()}
     if todo or len(keep) != len(have):
-        path = cache_path(graph)
         tmp = f"{path}.{os.getpid()}.npz"
         np.savez(tmp, hashes=np.array(list(keep)), vectors=np.array(list(keep.values())))
         os.replace(tmp, path)
     return keep
 
 
+def free_mb() -> int:
+    for line in open("/proc/meminfo"):
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) // 1024
+    return 0
+
+
 def build(graph: str) -> None:
-    """Background build: one per graph at a time, held by a lock the kernel releases if it dies."""
-    os.makedirs(CACHE, exist_ok=True)
-    lock = open(cache_path(graph) + ".lock", "w")
+    """Background build at low priority, one at a time on the machine, held by a lock the kernel releases if it dies."""
+    import fcntl
+    lock = open(os.path.join(CACHE, "build.lock"), "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         return
+    os.nice(10)
     refresh(graph, entries(graph), load(cache_path(graph)))
 
 
-def main() -> int:
+def search() -> int:
     if sys.argv[1] == "--build":
         build(sys.argv[2])
         return 0
@@ -95,6 +109,10 @@ def main() -> int:
     have = load(cache_path(graph))
     missing = sum(h not in have for h, _ in wanted.values())
     if missing > INLINE_MAX:
+        if free_mb() < BUILD_MIN_FREE_MB:
+            print(f"mdgraph: {missing} entries of {graph} lack vectors and under {BUILD_MIN_FREE_MB} MB of memory is free; "
+                  "this search ranks by words only", file=sys.stderr)
+            return BUILDING
         subprocess.Popen([sys.executable, os.path.abspath(__file__), "--build", graph], start_new_session=True,
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print(f"mdgraph: embedding {missing} entries of {graph} in the background; this search ranks by words only",
@@ -102,11 +120,23 @@ def main() -> int:
         return BUILDING
     have = refresh(graph, wanted, have)
     names = list(wanted)
+    if not names:
+        print("\n" * (len(queries) - 1))
+        return 0
     matrix = np.array([have[wanted[n][0]] for n in names])
     for v in model().query_embed(queries):
         order = np.argsort(-(matrix @ v), kind="stable")
         print("\t".join(names[i] for i in order))
     return 0
+
+
+def main() -> int:
+    try:
+        return search()
+    except Exception as e:
+        print(f"mdgraph: the meaning ranking failed ({type(e).__name__}: {e}); this search ranks by words only",
+              file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
