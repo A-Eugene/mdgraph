@@ -46,6 +46,15 @@ t=1.4 in-sample and 0.2 out. The burst itself is real. The direction is not.
 | `mdgraph list` | Lists every graph on the machine |
 | `mdgraph check [--fix]` | Finds broken entries and graphs, and with `--fix` repairs what needs no judgement |
 
+**Search.** `find` merges two rankings of every entry by reciprocal rank fusion: an entry scores 1/(61 + its word rank) + 1/(61 + its meaning rank).
+
+- **Words:** BM25 in the CLI's perl, over the name and description (each counted three times) and the whole file.
+- **Meaning:** `bin/mdgraph-embed`, a Python script next to the CLI, runs the bge-small-en-v1.5 embedding model on the CPU through fastembed. It turns the search into a vector, compares it with each entry's vector and returns the entries in order of similarity. Each search starts the script, which loads the model, answers and exits. No server runs and nothing leaves the machine.
+- **Vectors:** each entry is embedded once as "name. description. body" and stored in `~/.cache/mdgraph/<graph>-<model>.npz`, outside the graph, keyed by a hash of the file's content. A new or edited entry is embedded at the next search. When more than 20 entries lack a vector, a background build embeds them, one build on the machine at a time, and until it finishes `find` ranks by words alone.
+- **Without the model** (no Python environment, Windows, or a failed load), `find` ranks by words alone and prints 3 to 15 entries.
+
+The model only ranks. It never writes or changes an entry.
+
 **Three hooks** make sessions follow the rules without loading the skill:
 
 | Hook | Runs on | What it does |
