@@ -27,7 +27,8 @@ install_skill() {
   cp skills/mdgraph/SKILL.md "$1/SKILL.md"
   if [ -n "${PROJECTS:-}" ]; then sed "s|:-\$HOME/Projects}|:-$PROJECTS}|" skills/mdgraph/bin/mdgraph > "$1/bin/mdgraph"
   else cp skills/mdgraph/bin/mdgraph "$1/bin/mdgraph"; fi
-  chmod +x "$1/bin/mdgraph"
+  cp skills/mdgraph/bin/mdgraph-embed "$1/bin/mdgraph-embed"
+  chmod +x "$1/bin/mdgraph" "$1/bin/mdgraph-embed"
   echo "$1/bin/mdgraph"
 }
 
@@ -86,6 +87,16 @@ for t in "${targets[@]}"; do
     *) echo "install.sh: unknown target $t. Use claude, codex or agy" >&2; exit 1 ;;
   esac
 done
+
+# The embedding model for find's meaning ranking. Without it, find ranks by words alone.
+VENV="$HOME/.local/share/mdgraph/venv"
+if [ -x "$VENV/bin/python" ] || { command -v python3 >/dev/null && python3 -m venv "$VENV" >/dev/null 2>&1 &&
+     "$VENV/bin/pip" install -q 'fastembed>=0.8,<0.9' >/dev/null 2>&1; }; then
+  echo "embeddings: $VENV"
+else
+  rm -rf "$VENV"
+  echo "install.sh: python3 with venv and pip is missing or failed; find ranks by words alone" >&2
+fi
 
 # The home graph: plain mode, since $HOME is not a repository.
 mkdir -p "$HOST" "$HOME/.claude"

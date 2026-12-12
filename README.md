@@ -35,8 +35,8 @@ t=1.4 in-sample and 0.2 out. The burst itself is real. The direction is not.
 | Command | What it does |
 |---|---|
 | `mdgraph index [topic]` | Prints entry names and descriptions, filtered by a topic |
-| `mdgraph map` | Prints the standing entries and the name prefixes in use, with counts |
-| `mdgraph find <words>` | Prints up to 15 entries that best match, ranked by BM25 over name, description and body |
+| `mdgraph map` | Prints the standing entries |
+| `mdgraph find <words>` | Prints the 12 entries that best match, ranked over name, description and body by shared words (BM25) and by meaning (a local embedding model) |
 | `mdgraph recall` | Runs the searches in the graph's `RECALL` file and lists the entries they miss |
 | `mdgraph grep <term>` | Searches entry bodies |
 | `mdgraph refs <name>` | Lists the entries that link to `[[name]]` |
@@ -117,7 +117,7 @@ cd mdgraph
 
 | System | Needs |
 |---|---|
-| Linux | bash 4 or later, git and perl |
+| Linux | bash 4 or later, git and perl. For `find`'s meaning ranking, python3 with venv and pip: `install.sh` puts fastembed and its model, about 300 MB, in `~/.local/share/mdgraph/venv` and `~/.cache/mdgraph`. Without them `find` ranks by words alone. |
 | Windows | Git for Windows, whose Git Bash brings bash, perl, GNU sed and coreutils. Run `install.sh` from Git Bash. |
 | macOS | `brew install bash gnu-sed coreutils`, with GNU sed and coreutils first on `PATH` |
 

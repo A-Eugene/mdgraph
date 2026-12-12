@@ -135,11 +135,6 @@ mdgraph -g <repo> commit ["<message>"]
   names.
 - Writing a file by hand in the format above also works.
 
-Start a name with the prefix its subject already uses, such as `eurusd-`,
-`mnq-` or `prime-`. `mdgraph map` lists the prefixes in use. The prefix is
-how `index '^<prefix>-'` collects the entries named for one subject. Older names
-do not all follow it, so `find` is the read that covers a subject.
-
 ## The rules
 
 1. **One entry, one file, written once.** Two sessions writing at once touch
@@ -235,22 +230,42 @@ has no memory while the hooks have indexed its entries in every session.
 
 ## Reading
 
-Every read is plain text matching over the entry files. No model runs, and no
-second file holds a copy of the entries that could fall out of step with them.
+`find` ranks by shared words and by meaning. Every other read is plain text
+matching over the entry files.
 
 | Command | What it prints |
 |---|---|
 | `mdgraph index [topic]` | every entry name and description, or those whose line matches `topic`: `grep -h "^description:" <graph>/*.md` |
-| `mdgraph map` | the standing entries, then each name prefix with 3 or more entries, its count and its newest date |
-| `mdgraph find <words>` | the entries that best match the words, best first, ranked by BM25 over the name, the description and the body. It prints at least 3 and at most 15, and stops after the third at the first entry scoring under 40% of the best. A corrected entry prints under its correction. Separate alternatives with `\|`, as in `find 'vol target \| risk parity \| trend following'`, and the results take turns between each alternative's own ranking, so one alternative cannot crowd out the rest. |
+| `mdgraph map` | the standing entries |
+| `mdgraph find <words>` | the 12 entries that best match the words, best first. A corrected entry prints under its correction. Separate alternatives with `\|`, as in `find 'vol target \| risk parity \| trend following'`, and the results take turns between each alternative's own ranking, so one alternative cannot crowd out the rest. |
 | `mdgraph grep <term>` | matching lines in entry bodies: `grep -rn "<term>" <graph>` |
 | `mdgraph refs <name>` | entries that link to `[[name]]`: `grep -rl "\[\[<name>\]\]" <graph>` |
 
-BM25 is the keyword ranking that search engines use: an entry scores higher the
-more often it uses a search word, and a rare word counts for more than a common
-one. So `find volatility target` returns an entry whose name says "predicted
-volatility" and whose body says "target" once, which a filter on descriptions
-alone misses.
+`find` merges two rankings of every entry's name, description and body:
+
+- **Words.** BM25, the keyword ranking that search engines use: an entry scores
+  higher the more often it uses a search word, and a rare word counts for more
+  than a common one. So `find volatility target` returns an entry whose name says
+  "predicted volatility" and whose body says "target" once, which a filter on
+  descriptions alone misses.
+- **Meaning.** A small embedding model (bge-small-en-v1.5) turns each entry and
+  the search into vectors, and entries whose vectors lie close to the search's
+  rank high even when they share no word with it. It matches topics, not claims:
+  "the filter works" and "the filter does not work" lie close together, so read
+  the description before you rely on an entry.
+
+Each entry's two ranks are merged by reciprocal rank fusion: its score is
+1/(61 + word rank) + 1/(61 + meaning rank), counting ranks from 0. The vectors
+sit in `~/.cache/mdgraph`, outside the graph, keyed by each file's content, so
+an edited entry is embedded again at the next search. When more than 20 entries
+lack a vector, as on a graph's first search, `find` embeds them in the
+background and ranks by words alone until that finishes.
+
+Without the embedding model, `find` ranks by words alone. It then prints at
+least 3 and at most 15 entries, and after the third stops at the first entry
+scoring under 40% of the best. `install.sh` sets the model up in
+`~/.local/share/mdgraph/venv`. `MDGRAPH_PYTHON` names a different Python that
+has `fastembed` installed.
 
 Before you propose a test or claim anything about past work, run `find` with
 the words of your task, and run it again with the words the subject goes by in
@@ -291,7 +306,9 @@ volatility target -> sizing-the-night-by-predicted-volatility-saves-no-variance-
 Add a line each time a search missed an entry it should have found, in the
 words of the search that missed, never in the words of the entry. `mdgraph
 recall` runs every line through `find` and lists each entry that `find` does
-not print. It exits with status 1 when any does.
+not print. It exits with status 1 when any does. Its last line says whether
+`find` ranked by words and meaning or by words alone, since the two can return
+different entries.
 
 ## Checking and repairing
 

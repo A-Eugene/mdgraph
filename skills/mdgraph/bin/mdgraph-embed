@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""mdgraph-embed <graph> <query>...: print each query's ranking of the graph's entries by embedding similarity.
+
+One line per query, entry names separated by tabs, most similar first. Vectors are cached per graph
+and recomputed only for entries whose file changed. When more than INLINE_MAX entries lack a vector,
+it starts a background build and exits with BUILDING, so the caller ranks by words for now.
+"""
+import fcntl, hashlib, os, re, subprocess, sys, warnings
+
+os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+os.environ.setdefault("HF_HUB_VERBOSITY", "error")
+warnings.filterwarnings("ignore", module="huggingface_hub")
+import numpy as np
+from fastembed import TextEmbedding
+
+MODEL = "BAAI/bge-small-en-v1.5"
+THREADS = 2
+BATCH = 8           # fastembed's default batch of 256 padded texts takes about 5 GB of memory
+INLINE_MAX = 20     # entries to embed during a search; more than this go to a background build
+BUILDING = 3
+CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "mdgraph")
+
+
+def entries(graph: str) -> dict:
+    """Name to (content hash, embedded text) for every file with a description in its frontmatter."""
+    out = {}
+    for f in sorted(os.listdir(graph)):
+        if not f.endswith(".md"):
+            continue
+        raw = open(os.path.join(graph, f), "rb").read()
+        text = raw.decode("utf-8", "replace")
+        front = re.match(r"---\r?\n(.*?)\r?\n---", text, re.S)
+        desc = front and re.search(r"^description:[ \t]*(.*?)\r?$", front.group(1), re.M)
+        if desc:
+            name = f[:-3]
+            out[name] = (hashlib.sha1(raw).hexdigest(), f"{name.replace('-', ' ')}. {desc.group(1)}. {text[front.end():]}")
+    return out
+
+
+def cache_path(graph: str) -> str:
+    key = hashlib.sha1(os.path.realpath(graph).encode()).hexdigest()[:16]
+    return os.path.join(CACHE, f"{key}-{MODEL.replace('/', '_')}.npz")
+
+
+def load(path: str) -> dict:
+    """Content hash to vector."""
+    if not os.path.exists(path):
+        return {}
+    with np.load(path) as z:
+        return dict(zip(z["hashes"].tolist(), z["vectors"]))
+
+
+_model = None
+
+
+def model() -> TextEmbedding:
+    global _model
+    _model = _model or TextEmbedding(MODEL, cache_dir=os.path.join(CACHE, "models"), threads=THREADS)
+    return _model
+
+
+def refresh(graph: str, wanted: dict, have: dict) -> dict:
+    """Embed the entries that lack a vector and save the cache with only the current entries' vectors."""
+    todo = [(h, t) for h, t in wanted.values() if h not in have]
+    if todo:
+        vectors = model().passage_embed([t for _, t in todo], batch_size=BATCH)
+        have.update(zip([h for h, _ in todo], vectors))
+    keep = {h: have[h] for h, _ in wanted.values()}
+    if todo or len(keep) != len(have):
+        path = cache_path(graph)
+        tmp = f"{path}.{os.getpid()}.npz"
+        np.savez(tmp, hashes=np.array(list(keep)), vectors=np.array(list(keep.values())))
+        os.replace(tmp, path)
+    return keep
+
+
+def build(graph: str) -> None:
+    """Background build: one per graph at a time, held by a lock the kernel releases if it dies."""
+    os.makedirs(CACHE, exist_ok=True)
+    lock = open(cache_path(graph) + ".lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return
+    refresh(graph, entries(graph), load(cache_path(graph)))
+
+
+def main() -> int:
+    if sys.argv[1] == "--build":
+        build(sys.argv[2])
+        return 0
+    graph, queries = sys.argv[1], sys.argv[2:]
+    os.makedirs(CACHE, exist_ok=True)
+    wanted = entries(graph)
+    have = load(cache_path(graph))
+    missing = sum(h not in have for h, _ in wanted.values())
+    if missing > INLINE_MAX:
+        subprocess.Popen([sys.executable, os.path.abspath(__file__), "--build", graph], start_new_session=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(f"mdgraph: embedding {missing} entries of {graph} in the background; this search ranks by words only",
+              file=sys.stderr)
+        return BUILDING
+    have = refresh(graph, wanted, have)
+    names = list(wanted)
+    matrix = np.array([have[wanted[n][0]] for n in names])
+    for v in model().query_embed(queries):
+        order = np.argsort(-(matrix @ v), kind="stable")
+        print("\t".join(names[i] for i in order))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
