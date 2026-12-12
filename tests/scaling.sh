@@ -30,10 +30,11 @@ ok grep -q 'caps.md' <<<"$($M check)"
 $M check --fix >/dev/null; ok grep -q '^standing: true$' .mdgraph/caps.md
 printf 'volatility target -> mnq-night-sizing\nzzz -> operator-scope\n' > .mdgraph/RECALL
 ok test "$($M recall | tail -1)" = "recall: 1 of 2 entries found by find, ranked by words only in 2 searches"
-printf -- '---\ndescription: Vol target in [[mnq-night-sizing]]\ndate: 2026-01-01\n---\nvol sizing, `vol_x`, src/vol.py, VOL\n```\nvol = 1\n```\nvol again\n' > .mdgraph/abbrev.md
+printf -- '---\ndescription: Vol target in [[mnq-night-sizing]]\ndate: 2026-01-01\n---\nvol sizing, `vol_x`, src/vol.py, VOL\n```\nvol = 1\n```\nvol again, incl. this\n' > .mdgraph/abbrev.md
 ok grep -q '^abbrev.md:2' <<<"$($M doctor vol)"
 ok test "$($M doctor vol | grep -c abbrev.md)" = 3
-printf 'abbrev.md:2\tvol\tvolatility\nabbrev.md:5\tvol\tvolatility\n' | $M doctor --apply >/dev/null
+printf 'abbrev.md:2\tvol\tvolatility\nabbrev.md:5\tvol\tvolatility\nabbrev.md:9\tincl\tincluding\n' | $M doctor --apply >/dev/null
+ok test "$(sed -n 9p .mdgraph/abbrev.md)" = 'vol again, including this'
 ok test "$(sed -n 2p .mdgraph/abbrev.md)" = 'description: Volatility target in [[mnq-night-sizing]]'
 ok test "$(sed -n 5p .mdgraph/abbrev.md)" = 'volatility sizing, `vol_x`, src/vol.py, volatility'
 ok test "$(sed -n 7p .mdgraph/abbrev.md)" = 'vol = 1'

@@ -419,6 +419,8 @@ if ($mode eq 'list') {
         my $w = shift; my $long = $map{lc $w} // return $w; $count++;
         $w =~ /^[A-Z]{2,}$/ && $long =~ /^[a-z]/ ? $long : $w =~ /^[A-Z]/ ? ucfirst $long : $long });
       $count or do { print STDERR "mdgraph: $f:$n does not use ", join(' ', keys %map), "\n"; $bad++; next };
+      # An abbreviation's own full stop goes when the sentence carries on: "incl. Bangladesh".
+      $text[$n - 1] =~ s/\b(\Q$_\E)\.(?=[ \t]+[a-z0-9(])/$1/g for values %map;
       $edits += $count;
     }
     next unless $edits;
