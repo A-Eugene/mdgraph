@@ -44,6 +44,7 @@ t=1.4 in-sample and 0.2 out. The burst itself is real. The direction is not.
 | `mdgraph correct <old> <new> "<why>"` | Marks `<old>` as corrected by `<new>` |
 | `mdgraph commit` | Commits the graph's files |
 | `mdgraph list` | Lists every graph on the machine |
+| `mdgraph doctor [--apply \| <short>...]` | Lists candidate abbreviations, prints the lines that use them, and spells out the ones you decide, so entries follow the write-every-word-in-full rule |
 | `mdgraph check [--fix]` | Finds broken entries and graphs, and with `--fix` repairs what needs no judgement |
 
 **Search.** `find` merges two rankings of every entry by reciprocal rank fusion: an entry scores 1/(61 + its word rank) + 1/(61 + its meaning rank).

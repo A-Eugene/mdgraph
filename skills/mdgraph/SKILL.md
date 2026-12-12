@@ -58,6 +58,13 @@ even after a later entry corrects it: `nq-rth-day-shape-joint-test`, not
 Leave existing names as they are, because renaming an entry breaks every link to
 it.
 
+**Write every word in full** in the name, the description and the body:
+"volatility", not "vol", and "evaluation", not "eval". Keep only abbreviations
+that are well known in the field, such as CPI, FOMC or NQ. A search matches the
+words an entry uses, so an entry that says "vol" is hidden from a search for
+"volatility", and an entry that says "volatility" is hidden from a search for
+"vol".
+
 ```markdown
 ---
 description: MGC Tokyo burst fade and continuation — five constructions, none survives a split
@@ -141,10 +148,10 @@ mdgraph -g <repo> commit ["<message>"]
    different files, so they cannot collide. A correction is a new entry that
    links the one it corrects. The earlier entry stays exactly as written,
    because it is what makes the correction make sense. The rule protects what
-   the writer believed, not how they typed it. So you may fix these five things in place, since no claim changes: brackets around a word that never named an
+   the writer believed, not how they typed it. So you may fix these six things in place, since no claim changes: brackets around a word that never named an
    entry, a misspelled field name, a typo, a description shortened to fit
-   200 characters that still says the same thing, and a `standing: true` line
-   added to an existing entry.
+   200 characters that still says the same thing, a `standing: true` line
+   added to an existing entry, and an abbreviation spelled out in full.
 
    **Mark the corrected entry where the index shows it.** The writer of a
    correction puts `Corrected by [[new-name]] (YYYY-MM-DD): ` at the start of
@@ -278,7 +285,8 @@ no entry shares a word with the search. `install.sh` installs fastembed in
 has `fastembed` installed.
 
 Before you propose a test or claim anything about past work, run `find` with
-the words of your task, and run it again with the words the subject goes by in
+the words of your task, written in full as entries are: `find volatility
+target`, not `find vol target`. Then run it again with the words the subject goes by in
 the graph's names. A description that starts with `Corrected by [[name]]` has a
 correction: read that entry. Before relying on an entry, also run `refs` on its
 name, since a later entry can qualify it without marking it corrected.
@@ -319,6 +327,32 @@ recall` runs every line through `find` and lists each entry that `find` does
 not print. It exits with status 1 when any does. Its last line says whether
 `find` ranked by words and meaning or by words alone, since the two can return
 different entries.
+
+## Spelling out abbreviations
+
+`mdgraph doctor` brings entries written with abbreviations up to the
+write-every-word-in-full rule. Deciding what a short word means needs judgement
+("vol" is volatility in one sentence and volume in another), so the CLI finds
+and rewrites, and you decide:
+
+1. `mdgraph doctor` lists candidates: each short word that begins a longer word
+   in the graph, with how often each is used, such as
+   `vol  231  volatility(214) volume(149)`. Most candidates are ordinary words
+   ("the", "per"). Pick the abbreviations, leaving out the well-known ones you
+   would keep.
+2. `mdgraph doctor <short>...` prints every line that uses them, as
+   `file:line<TAB>text`.
+3. For each line, decide the full word from the sentence, and pipe the decisions
+   to `mdgraph doctor --apply`, one per line, as
+   `file:line<TAB>short<TAB>full word`. It rewrites only those words. Inline
+   code, `[[links]]`, paths, identifiers with `/` or `_`, and fenced code blocks
+   stay as they are. A word written in capitals is spelled out in lower case, and
+   a capitalised one keeps its capital.
+4. Run `mdgraph check`, since a longer description can pass 200 characters,
+   then `mdgraph commit`.
+
+For a graph with hundreds of lines to decide, hand steps 2 and 3 to a
+subagent with the line list and this section.
 
 ## Checking and repairing
 

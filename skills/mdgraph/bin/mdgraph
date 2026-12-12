@@ -13,6 +13,8 @@ FIND_CUTOFF=0.4     # find stops at the first entry scoring under this share of 
 WHOLE_INDEX=8000    # past this many characters, map and find cost fewer tokens than the whole index
 FUSED_LIMIT=12      # find prints this many entries per alternative when it ranks by words and meaning
 NEAREST=5
+DOCTOR_MAX_SHORT=5   # doctor lists words of 2 to this many letters that begin a longer word in the graph
+DOCTOR_MIN_USES=5    # and that the graph uses at least this many times, as the longer word is
 export MDGRAPH_PYTHON="${MDGRAPH_PYTHON:-$HOME/.local/share/mdgraph/venv/bin/python}"
 export LC_ALL=C.UTF-8  # awk and ${#s} count characters, not bytes
 
@@ -38,6 +40,11 @@ Without -g, the graph is the one for the current directory.
                              nearest existing entries. --standing marks a constraint that
                              holds across subjects, so map prints it
   correct <old> <new> [why]  mark <old> as corrected by <new>
+  doctor                     candidate abbreviations: short words that begin longer words in
+                             the graph, with use counts
+  doctor <short>...          every line that uses one of the short words, as file:line<TAB>text
+  doctor --apply             spell out abbreviations from stdin lines file:line<TAB>short<TAB>long,
+                             leaving code, [[links]], paths and fenced blocks as they are
   commit [message]           commit the graph's changes
   list                       every graph on this machine
   check [--fix]              find broken entries and graphs (all graphs without -g).
@@ -338,6 +345,94 @@ cmd_grep() {
   (cd "$G" && grep -niE "$@" -- *.md)
 }
 
+cmd_doctor() {
+  # doctor [--apply | <short>...]: find and spell out abbreviations in the graph's entries.
+  local mode=list input=; [ $# -gt 0 ] && mode=lines; [ "${1:-}" = --apply ] && { mode=apply; shift; input=$(cat); }
+  (cd "$G" && DOCTOR_INPUT=$input perl -CS - "$mode" $DOCTOR_MAX_SHORT $DOCTOR_MIN_USES "$@" <<'PERL'
+use strict; use warnings;
+my ($mode, $max_short, $min_uses, @shorts) = @ARGV;
+sub has_frontmatter { open my $fh, '<', shift or return 0; my $first = <$fh> // ''; $first =~ /^---\s*$/ }
+my @files = sort grep { has_frontmatter($_) } glob '*.md';
+sub prose {
+  # The text of each line a reader sees as prose: file => [[line number, text], ...]. Skips the
+  # frontmatter except the description, and fenced code blocks.
+  my %out;
+  for my $f (@files) {
+    open my $fh, '<:encoding(UTF-8)', $f or next;
+    my ($n, $front, $fence) = (0, 0, 0);
+    while (my $l = <$fh>) {
+      $n++; chomp $l;
+      if ($n == 1 && $l =~ /^---\s*$/) { $front = 1; next }
+      if ($front) { $front = 0 if $l =~ /^---\s*$/; push @{ $out{$f} }, [$n, $l] if $l =~ /^description:/; next }
+      if ($l =~ /^\s*(```|~~~)/) { $fence = !$fence; next }
+      push @{ $out{$f} }, [$n, $l] unless $fence;
+    }
+  }
+  %out;
+}
+# Spans never rewritten: inline code, [[links]], URLs and paths or identifiers holding / or _.
+my $protected = qr{`[^`]*`|\[\[[^\]]*\]\]|https?://\S+|\S*[/_]\S*};
+sub each_word {
+  # Calls $do on each word of $text outside protected spans and returns the text with its results.
+  my ($text, $do) = @_;
+  join '', map { /^(?:$protected)$/ ? $_ : s/([A-Za-z]+)/$do->($1)/ger } split /($protected)/, $text;
+}
+my %lines = prose();
+if ($mode eq 'list') {
+  my %uses;
+  for my $l (map { @$_ } values %lines) { each_word($l->[1], sub { $uses{lc $_[0]}++; $_[0] }) }
+  my @long = grep { length($_) >= 6 && $uses{$_} >= $min_uses } keys %uses;
+  for my $s (sort { $uses{$b} <=> $uses{$a} || $a cmp $b } grep { length($_) >= 2 && length($_) <= $max_short && $uses{$_} >= $min_uses } keys %uses) {
+    my @m = sort { $uses{$b} <=> $uses{$a} || $a cmp $b }
+            grep { index($_, $s) == 0 && !/^\Q$s\E(?:s|es|ed|d|ing|er|ly)$/ } @long;
+    print "$s\t$uses{$s}\t", join(' ', map { "$_($uses{$_})" } @m[0 .. ($#m < 2 ? $#m : 2)]), "\n" if @m;
+  }
+} elsif ($mode eq 'lines') {
+  my %want = map { lc($_) => 1 } @shorts;
+  for my $f (sort keys %lines) {
+    for my $l (@{ $lines{$f} }) {
+      my $hit = 0;
+      each_word($l->[1], sub { $hit = 1 if $want{lc $_[0]}; $_[0] });
+      print "$f:$l->[0]\t$l->[1]\n" if $hit;
+    }
+  }
+} else {
+  # Each stdin line names one line of one file, the short word and its spelled-out form.
+  my (%todo, $bad);
+  my $input = $ENV{DOCTOR_INPUT}; utf8::decode($input);
+  for (split /\n/, $input) {
+    next unless /\S/;
+    my ($f, $n, $short, $long) = /^([^:\t]+):(\d+)\t(\S+)\t(.+?)\s*$/ or do { print STDERR "mdgraph: cannot read: $_\n"; $bad++; next };
+    push @{ $todo{$f}{$n} }, [lc $short, $long];
+  }
+  my ($changed, $files) = (0, 0);
+  for my $f (sort keys %todo) {
+    open my $in, '<:encoding(UTF-8)', $f or do { print STDERR "mdgraph: no entry $f\n"; $bad++; next };
+    my @text = <$in>; close $in;
+    my %prose = map { $_->[0] => 1 } @{ $lines{$f} || [] };
+    my $edits = 0;
+    for my $n (sort { $a <=> $b } keys %{ $todo{$f} }) {
+      unless ($prose{$n}) { print STDERR "mdgraph: $f:$n is not a prose line\n"; $bad++; next }
+      my %map = map { $_->[0] => $_->[1] } @{ $todo{$f}{$n} };
+      my $count = 0;
+      $text[$n - 1] = each_word($text[$n - 1], sub {
+        my $w = shift; my $long = $map{lc $w} // return $w; $count++;
+        $w =~ /^[A-Z]{2,}$/ && $long =~ /^[a-z]/ ? $long : $w =~ /^[A-Z]/ ? ucfirst $long : $long });
+      $count or do { print STDERR "mdgraph: $f:$n does not use ", join(' ', keys %map), "\n"; $bad++; next };
+      $edits += $count;
+    }
+    next unless $edits;
+    open my $out, '>:encoding(UTF-8)', $f or die "mdgraph: cannot write $f\n";
+    print $out @text; close $out;
+    $changed += $edits; $files++;
+  }
+  print "doctor: spelled out $changed words in $files entries\n";
+  exit($bad ? 1 : 0);
+}
+PERL
+  )
+}
+
 cmd_refs() {
   [ $# -eq 1 ] || die "usage: mdgraph refs <name>"
   (cd "$G" && grep -lF "[[$1]]" -- *.md | sed 's/\.md$//')
@@ -631,6 +726,8 @@ hook_index() {
   It makes one file at the graph root, dated today. Name it for its subject in the words a
   search would use, never for the finding. The description is one sentence of 200
   characters or fewer that says what you found.
+- Write every word in full, in entries and in find: volatility, not vol. Keep only
+  abbreviations well known in the field, such as CPI, FOMC or NQ.
 - The body holds everything needed to reproduce the result or rule it out without you: the
   setup, the parameters, the numbers, the mechanism, what was tried and failed.
 - Record what happened, never a verdict: no "DEAD", no "do not re-attempt", nothing marked
@@ -639,8 +736,8 @@ hook_index() {
   [[name]]. Then run: mdgraph -g <repo> correct <old> <new> "<what changed>"
   A description that starts with "Corrected by [[name]]" has a correction: read that entry.
   Write [[name]] only for an entry that exists.
-- A typo, or a description shortened to 200 characters or fewer with the same meaning, may
-  be fixed in place.
+- A typo, an abbreviation spelled out, or a description shortened to 200 characters or
+  fewer with the same meaning, may be fixed in place. mdgraph doctor finds abbreviations.
 - Commit with: mdgraph -g <repo> commit. Repair broken entries and graphs with: mdgraph check --fix
 === Graphs on this machine:
 CARD
@@ -817,7 +914,7 @@ done
 command=${1:-}; [ $# -gt 0 ] && shift
 
 case $command in
-  index|map|find|recall|grep|refs|new|correct|commit|resolve) [ -n "$G" ] || G=$(graph_of .) || exit 1 ;;
+  index|map|find|recall|grep|refs|new|correct|commit|resolve|doctor) [ -n "$G" ] || G=$(graph_of .) || exit 1 ;;
 esac
 case $command in
   index) cmd_index "$@" ;;
@@ -828,6 +925,7 @@ case $command in
   refs) cmd_refs "$@" ;;
   new) cmd_new "$@" ;;
   correct) cmd_correct "$@" ;;
+  doctor) cmd_doctor "$@" ;;
   commit) cmd_commit "$@" ;;
   resolve) echo "$G" ;;
   list) cmd_list ;;
